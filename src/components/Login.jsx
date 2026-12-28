@@ -25,6 +25,10 @@ function Login() {
       .post("/api/user/login", userInfo)
       .then(async (response) => {
         if (response.data) {
+          if (response.data.token) {
+            axios.defaults.headers.common["Authorization"] =
+              `Bearer ${response.data.token}`;
+          }
           toast.success("Login successfully");
 
           // Check/Generate Keys

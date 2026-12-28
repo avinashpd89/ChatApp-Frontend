@@ -67,6 +67,10 @@ function Signup() {
       // 2. Signup
       const signupRes = await axios.post("/api/user/signup", userInfo);
       if (signupRes.data) {
+        if (signupRes.data.token) {
+          axios.defaults.headers.common["Authorization"] =
+            `Bearer ${signupRes.data.token}`;
+        }
         toast.success("Signup successfully");
         localStorage.setItem("ChatApp", JSON.stringify(signupRes.data));
         setAuthUser(signupRes.data);
