@@ -1,5 +1,6 @@
-export const LOCAL_BACKEND_URL = "http://localhost:4001";
-export const PRODUCTION_BACKEND_URL = "https://chatapp-backend-xlqp.onrender.com";
+export const LOCAL_BACKEND_URL = import.meta.env.VITE_LOCAL_BACKEND_URL;
+export const PRODUCTION_BACKEND_URL = import.meta.env.VITE_PRODUCTION_BACKEND_URL;
 
-// Switch between PRODUCTION_BACKEND_URL and LOCAL_BACKEND_URL (or override via VITE_BACKEND_URL)
-export const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || PRODUCTION_BACKEND_URL;
+// Switch active backend URL in .env via VITE_BACKEND_URL
+export const BACKEND_URL =
+  import.meta.env.VITE_BACKEND_URL || PRODUCTION_BACKEND_URL || LOCAL_BACKEND_URL;

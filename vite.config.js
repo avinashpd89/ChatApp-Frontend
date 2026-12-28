@@ -1,36 +1,41 @@
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 import { nodePolyfills } from "vite-plugin-node-polyfills";
 
-export default defineConfig({
-  plugins: [
-    react(),
-    nodePolyfills({
-      global: true,
-      process: true,
-      buffer: true,
-    }),
-  ],
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), "");
+  const proxyTarget = env.VITE_LOCAL_BACKEND_URL || env.VITE_BACKEND_URL;
 
-  define: {
-    global: "window",
-  },
+  return {
+    plugins: [
+      react(),
+      nodePolyfills({
+        global: true,
+        process: true,
+        buffer: true,
+      }),
+    ],
 
-  server: {
-    host: "0.0.0.0",   // 🔥 Allow mobile + external access
-    port: 3001,
+    define: {
+      global: "window",
+    },
 
-    cors: true,        // 🔥 Prevent CORS issues
+    server: {
+      host: "0.0.0.0",   // 🔥 Allow mobile + external access
+      port: 3001,
 
-    proxy: {
-      "/api": {
-        target: "http://localhost:4001",
-        changeOrigin: true,
-      },
-      "/socket.io": {   // 🔥 If using socket.io in your chat app
-        target: "http://localhost:4001",
-        ws: true,
+      cors: true,        // 🔥 Prevent CORS issues
+
+      proxy: {
+        "/api": {
+          target: proxyTarget,
+          changeOrigin: true,
+        },
+        "/socket.io": {   // 🔥 If using socket.io in your chat app
+          target: proxyTarget,
+          ws: true,
+        },
       },
     },
-  },
+  };
 });
