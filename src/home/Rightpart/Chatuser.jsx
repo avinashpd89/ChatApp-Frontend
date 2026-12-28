@@ -442,11 +442,7 @@ function Chatuser() {
             <button
               onClick={async () => {
                 try {
-                  await axios.post("/api/user/remove-contact", {
-                    contactId: selectedConversation._id,
-                  }); // Reuse remove/add logic OR just add if we want to confirm
-                  // Actually, "Continue" means ADD them.
-                  const res = await axios.post("/api/user/add", {
+                  await axios.post("/api/user/add", {
                     email: selectedConversation.email,
                   });
                   toast.success("User added to contacts");

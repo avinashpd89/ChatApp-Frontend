@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState } from "react";
 import { useAuth } from "./Authprovider";
 import useConversation from "../zustand/useConversation.js";
 import io from "socket.io-client";
+import { BACKEND_URL } from "../config/api.js";
 
 const socketContext = createContext();
 
@@ -18,13 +19,7 @@ export const SocketProvider = ({ children }) => {
 
   useEffect(() => {
     if (authUser) {
-      // Determine the socket URL based on the environment
-      const SOCKET_URL =
-        window.location.port === "3001" || window.location.port === "5173"
-          ? `http://${window.location.hostname}:4001`
-          : window.location.origin;
-
-      const socket = io(SOCKET_URL, {
+      const socket = io(BACKEND_URL, {
         query: {
           userId: authUser.user._id,
         },
