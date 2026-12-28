@@ -38,26 +38,37 @@ self.addEventListener('notificationclick', function (event) {
     console.log('Notification click received.');
     event.notification.close();
 
-    const urlToOpen = event.notification.data.url;
+    const data = event.notification.data || {};
+    const rawUrl = data.url || '/';
+    const targetUrl = new URL(rawUrl, self.location.origin).href;
+    const targetOrigin = new URL(targetUrl).origin;
+    const isCall = data.type === 'call' || data.type === 'group-call';
 
-    // Open the app or focus the window
+    // Open the app or focus the matching window
     event.waitUntil(
         clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (clientList) {
-            // Check if window is already open
+            // Check if a window for the target origin is already open
             for (let i = 0; i < clientList.length; i++) {
                 let client = clientList[i];
-                // Check if the URL matches (simplistic check, can be improved)
                 if (client.url && 'focus' in client) {
-                    // Optionally navigate the client if needed, or just focus
-                    if (urlToOpen && client.navigate) {
-                        client.navigate(urlToOpen);
+                    let clientOrigin;
+                    try {
+                        clientOrigin = new URL(client.url).origin;
+                    } catch (e) {
+                        continue;
                     }
-                    return client.focus();
+                    if (clientOrigin === targetOrigin) {
+                        // Avoid reloading the page during an incoming call so WebRTC/Socket state stays intact
+                        if (!isCall && rawUrl && client.navigate && client.url !== targetUrl) {
+                            client.navigate(targetUrl);
+                        }
+                        return client.focus();
+                    }
                 }
             }
-            // If app is closed, open it
+            // If app is closed (or only a different origin like localhost is open), open the target URL
             if (clients.openWindow) {
-                return clients.openWindow(urlToOpen || '/');
+                return clients.openWindow(targetUrl);
             }
         })
     );
