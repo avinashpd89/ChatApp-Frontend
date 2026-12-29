@@ -1,13 +1,65 @@
-import React, { useState, useRef } from "react";
-import { FaCamera } from "react-icons/fa";
+import React, { useState, useRef, useEffect } from "react";
+import { FaCamera, FaEye, FaTrash } from "react-icons/fa";
+import axios from "axios";
+import toast from "react-hot-toast";
+import Avatar from "../assets/avatar.jpg";
 
 const ProfileModal = ({ isOpen, onClose, user, onUpdate, onDeleteAccount }) => {
   const [name, setName] = useState(user.name);
   const [profilePic, setProfilePic] = useState(user.profilepic);
   const [file, setFile] = useState(null);
+  const [removePhoto, setRemovePhoto] = useState(false);
   const fileInputRef = useRef(null);
 
   const [isViewingProfilePic, setIsViewingProfilePic] = useState(false);
+  const [blockedUsers, setBlockedUsers] = useState([]);
+  const [loadingBlocked, setLoadingBlocked] = useState(false);
+  const [unblockingId, setUnblockingId] = useState(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setName(user.name);
+    setProfilePic(user.profilepic || "");
+    setFile(null);
+    setRemovePhoto(false);
+  }, [isOpen, user.name, user.profilepic]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    const fetchBlocked = async () => {
+      setLoadingBlocked(true);
+      try {
+        const res = await axios.get("/api/user/blocked");
+        if (!cancelled && Array.isArray(res.data)) {
+          setBlockedUsers(res.data);
+        }
+      } catch (err) {
+        console.error("Failed to fetch blocked users", err);
+      } finally {
+        if (!cancelled) setLoadingBlocked(false);
+      }
+    };
+    fetchBlocked();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen]);
+
+  const handleUnblock = async (blockedUser) => {
+    setUnblockingId(blockedUser._id);
+    try {
+      await axios.post("/api/user/unblock", { unblockId: blockedUser._id });
+      setBlockedUsers((prev) =>
+        prev.filter((u) => u._id?.toString() !== blockedUser._id?.toString())
+      );
+      toast.success(`${blockedUser.name || "User"} unblocked`);
+    } catch (err) {
+      toast.error(err.response?.data?.error || "Failed to unblock user");
+    } finally {
+      setUnblockingId(null);
+    }
+  };
 
   if (!isOpen) return null;
 
@@ -15,6 +67,7 @@ const ProfileModal = ({ isOpen, onClose, user, onUpdate, onDeleteAccount }) => {
     const selectedFile = e.target.files[0];
     if (selectedFile) {
       setFile(selectedFile);
+      setRemovePhoto(false);
       const reader = new FileReader();
       reader.onloadend = () => {
         setProfilePic(reader.result);
@@ -23,8 +76,17 @@ const ProfileModal = ({ isOpen, onClose, user, onUpdate, onDeleteAccount }) => {
     }
   };
 
+  const handleRemovePhoto = () => {
+    setFile(null);
+    setProfilePic("");
+    setRemovePhoto(true);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+  };
+
   const handleSave = () => {
-    onUpdate(name, file);
+    onUpdate(name, file, removePhoto);
   };
 
   return (
@@ -47,7 +109,7 @@ const ProfileModal = ({ isOpen, onClose, user, onUpdate, onDeleteAccount }) => {
                 className="w-24 h-24 rounded-full overflow-hidden ring-4 ring-primary cursor-pointer transition-transform hover:scale-105"
                 onClick={() => setIsViewingProfilePic(true)}>
                 <img
-                  src={profilePic}
+                  src={profilePic || Avatar}
                   alt="Profile"
                   className="w-full h-full object-cover"
                 />
@@ -66,6 +128,34 @@ const ProfileModal = ({ isOpen, onClose, user, onUpdate, onDeleteAccount }) => {
               accept="image/*"
               className="hidden"
             />
+            <div className="flex items-center gap-3 mt-3">
+              <button
+                type="button"
+                onClick={() => setIsViewingProfilePic(true)}
+                className="btn btn-xs btn-ghost gap-1.5 text-base-content">
+                <FaEye className="text-xs" />
+                View
+              </button>
+              {profilePic && (
+                <button
+                  type="button"
+                  onClick={handleRemovePhoto}
+                  className="btn btn-xs btn-ghost gap-1.5 text-error">
+                  <FaTrash className="text-xs" />
+                  Remove
+                </button>
+              )}
+            </div>
+            {file && (
+              <p className="text-xs text-primary mt-1">
+                Previewing new photo — click Save Changes to apply
+              </p>
+            )}
+            {removePhoto && (
+              <p className="text-xs text-error mt-1">
+                Photo will be removed — click Save Changes to apply
+              </p>
+            )}
           </div>
 
         <div className="space-y-4">
@@ -99,6 +189,39 @@ const ProfileModal = ({ isOpen, onClose, user, onUpdate, onDeleteAccount }) => {
             Save Changes
           </button>
 
+          <div className="divider">BLOCKED USERS ({blockedUsers.length})</div>
+
+          <div className="max-h-40 overflow-y-auto space-y-2">
+            {loadingBlocked ? (
+              <p className="text-center text-sm text-gray-400 py-2">Loading...</p>
+            ) : blockedUsers.length === 0 ? (
+              <p className="text-center text-sm text-gray-400 py-2">
+                No blocked users
+              </p>
+            ) : (
+              blockedUsers.map((bUser) => (
+                <div
+                  key={bUser._id}
+                  className="flex items-center justify-between bg-base-200 px-3 py-2 rounded-lg">
+                  <div className="min-w-0 mr-2">
+                    <p className="text-sm font-medium text-base-content truncate">
+                      {bUser.name || "User"}
+                    </p>
+                    <p className="text-xs text-gray-400 truncate">
+                      {bUser.email}
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => handleUnblock(bUser)}
+                    disabled={unblockingId === bUser._id}
+                    className="btn btn-xs btn-outline btn-success">
+                    {unblockingId === bUser._id ? "..." : "Unblock"}
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+
           <div className="divider">DANGER ZONE</div>
 
           <button
@@ -116,7 +239,7 @@ const ProfileModal = ({ isOpen, onClose, user, onUpdate, onDeleteAccount }) => {
           onClick={() => setIsViewingProfilePic(false)}>
           <div className="relative max-w-lg w-full p-4 flex justify-center">
             <img
-              src={profilePic}
+              src={profilePic || Avatar}
               alt="My Profile"
               className="max-w-full h-auto max-h-[80vh] object-contain rounded-lg shadow-2xl"
               onClick={(e) => e.stopPropagation()}

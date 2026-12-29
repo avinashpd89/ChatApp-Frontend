@@ -1,12 +1,15 @@
 import React, { useState, useRef, useEffect } from "react";
-import { IoVideocam, IoCall, IoArrowBack } from "react-icons/io5";
+import { IoVideocam, IoCall, IoArrowBack, IoClose } from "react-icons/io5";
+import { MdDelete, MdContentCopy } from "react-icons/md";
+import { BsThreeDotsVertical, BsReply, BsPinAngleFill } from "react-icons/bs";
+import { RiShareForwardLine } from "react-icons/ri";
 
 import useConversation from "../../zustand/useConversation.js";
 import { useSocketContext } from "../../context/SocketContext.jsx";
 import { CiMenuFries } from "react-icons/ci";
-import { BsThreeDotsVertical } from "react-icons/bs";
 import Avatar from "../../assets/avatar.jpg";
 import useConversationManagement from "../../context/useConversationManagement.jsx";
+import useDeleteMessage from "../../context/useDeleteMessage.jsx";
 import { useCall } from "../../context/CallProvider.jsx";
 import axios from "axios";
 import toast from "react-hot-toast";
@@ -25,13 +28,22 @@ function Chatuser() {
     setUsers,
     setGroups,
     setIsModalOpen,
+    message,
+    selectedMessageIds,
+    clearSelectedMessages,
+    setReplyingTo,
+    setForwardMessages,
+    pinnedMessages,
+    togglePinMessage,
   } = useConversation();
   const { onlineUsers } = useSocketContext();
   const [authUser] = useAuth();
   const { deleteChat, clearChat, removeContact } = useConversationManagement();
+  const { deleteMessages, loading: isDeletingMessages } = useDeleteMessage();
   const { callUser } = useCall();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef(null);
+  const [showBulkDeleteModal, setShowBulkDeleteModal] = useState(false);
 
   const [isEditing, setIsEditing] = useState(false);
   const [newName, setNewName] = useState("");
@@ -79,6 +91,22 @@ function Chatuser() {
     } else if (activeModal === "removeContact") {
       removeContact();
       toast.success("Contact removed");
+    } else if (activeModal === "blockUser") {
+      const targetId = selectedConversation._id;
+      const targetName = selectedConversation.name || "User";
+      axios
+        .post("/api/user/block", { blockId: targetId })
+        .then(() => {
+          setUsers(
+            (users || []).filter((u) => u._id?.toString() !== targetId?.toString())
+          );
+          setSelectedConversation(null);
+          toast.success(`${targetName} blocked`);
+        })
+        .catch((err) => {
+          console.error(err);
+          toast.error(err.response?.data?.error || "Failed to block user");
+        });
     } else if (activeModal === "deleteGroup") {
       // Delete Group Logic
       axios
@@ -149,9 +177,124 @@ function Chatuser() {
     ? selectedConversation.groupProfilePic
     : selectedConversation.profilepic;
 
+  const selectedIdList = selectedMessageIds || [];
+  const selectedMsgs = (message || []).filter((m) =>
+    selectedIdList.includes(m._id),
+  );
+  const isSelectionMode = selectedIdList.length > 0;
+  const canDeleteAllForEveryone =
+    selectedMsgs.length > 0 &&
+    selectedMsgs.every((m) => m.senderId === authUser?.user?._id);
+  const hasCopyableText = selectedMsgs.some(
+    (m) => (m.messageType === "text" || !m.messageType) && typeof m.message === "string",
+  );
+  const convIdStr = selectedConversation._id?.toString();
+  const pinnedMsg = convIdStr ? pinnedMessages?.[convIdStr] : null;
+
+  const handleCopySelected = async () => {
+    const text = selectedMsgs
+      .filter((m) => (m.messageType === "text" || !m.messageType) && m.message)
+      .map((m) => m.message)
+      .join("\n");
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success(
+        selectedMsgs.length > 1
+          ? `${selectedMsgs.length} messages copied`
+          : "Message copied",
+      );
+    } catch {
+      toast.error("Could not copy message");
+    }
+    clearSelectedMessages();
+  };
+
+  const handleBulkDelete = async (type) => {
+    const ids = selectedMsgs.map((m) => m._id);
+    setShowBulkDeleteModal(false);
+    clearSelectedMessages();
+    if (ids.length > 0) {
+      await deleteMessages(ids, type);
+    }
+  };
+
+  const scrollToPinned = () => {
+    if (!pinnedMsg?._id) return;
+    const el = document.querySelector(`[data-msg-id="${pinnedMsg._id}"]`);
+    if (!el) return;
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    el.classList.add("bg-emerald-500/25");
+    setTimeout(() => {
+      el.classList.remove("bg-emerald-500/25");
+    }, 1500);
+  };
+
   return (
     <div className="relative z-50">
-      <div className="flex items-center justify-between h-16 bg-base-100 px-5 duration-300 border-b border-base-300/20">
+      {isSelectionMode ? (
+        <div className="flex items-center justify-between h-16 bg-base-200 px-5 border-b border-base-300/30">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={clearSelectedMessages}
+              className="p-2 hover:bg-white/10 rounded-full transition-colors"
+              title="Cancel selection"
+            >
+              <IoClose className="text-2xl" />
+            </button>
+            <span className="font-semibold text-base">
+              {selectedIdList.length} selected
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1">
+            {selectedMsgs.length === 1 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setReplyingTo(selectedMsgs[0]);
+                  clearSelectedMessages();
+                }}
+                className="p-2.5 hover:bg-white/10 rounded-full transition-colors"
+                title="Reply"
+              >
+                <BsReply className="text-xl" />
+              </button>
+            )}
+
+            {hasCopyableText && (
+              <button
+                type="button"
+                onClick={handleCopySelected}
+                className="p-2.5 hover:bg-white/10 rounded-full transition-colors"
+                title="Copy"
+              >
+                <MdContentCopy className="text-lg" />
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setForwardMessages(selectedMsgs)}
+              className="p-2.5 hover:bg-white/10 rounded-full transition-colors"
+              title="Forward"
+            >
+              <RiShareForwardLine className="text-xl" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowBulkDeleteModal(true)}
+              className="p-2.5 hover:bg-red-500/15 text-red-400 rounded-full transition-colors"
+              title="Delete"
+            >
+              <MdDelete className="text-xl" />
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="flex items-center justify-between h-16 bg-base-100 px-5 duration-300 border-b border-base-300/20">
         <div className="flex items-center space-x-2 md:space-x-3 flex-1 min-w-0 mr-2">
           <button
             onClick={() => navigate("/")}
@@ -302,6 +445,16 @@ function Chatuser() {
                     Remove Contact
                   </button>
                 )}
+                {!selectedConversation.isGroup && (
+                  <button
+                    onClick={() => {
+                      setActiveModal("blockUser");
+                      setMenuOpen(false);
+                    }}
+                    className="w-full text-left px-4 py-3 hover:bg-gray-800 rounded-md text-red-500 transition-colors border-t border-gray-700">
+                    Block User
+                  </button>
+                )}
                 {selectedConversation.isGroup && (
                   <button
                     onClick={() => {
@@ -328,6 +481,85 @@ function Chatuser() {
           </div>
         </div>
       </div>
+      )}
+
+      {/* Pinned Message Banner */}
+      {pinnedMsg && (
+        <div className="flex items-center gap-3 px-4 py-2 bg-base-200/95 border-b border-white/10">
+          <button
+            type="button"
+            onClick={scrollToPinned}
+            className="flex-1 flex items-center gap-2.5 min-w-0 text-left hover:opacity-85 transition-opacity"
+          >
+            <BsPinAngleFill className="text-emerald-400 shrink-0" size={14} />
+            <span className="text-xs font-semibold text-emerald-400 shrink-0">
+              Pinned:
+            </span>
+            <span className="text-xs opacity-80 truncate">
+              {pinnedMsg.message}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              togglePinMessage(convIdStr, pinnedMsg);
+              toast.success("Message unpinned");
+            }}
+            className="p-1 rounded-full hover:bg-white/10 opacity-60 hover:opacity-100 transition-all shrink-0"
+            title="Unpin message"
+          >
+            <IoClose size={16} />
+          </button>
+        </div>
+      )}
+
+      {/* Bulk Delete Confirmation Modal */}
+      {showBulkDeleteModal && (
+        <div
+          className="fixed inset-0 z-[999] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+          onClick={() => setShowBulkDeleteModal(false)}
+        >
+          <div
+            className="bg-base-300 w-full max-w-xs rounded-3xl overflow-hidden shadow-2xl border border-white/10"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-6 text-center border-b border-white/5">
+              <h3 className="font-bold text-lg mb-1">
+                {selectedMsgs.length > 1
+                  ? `Delete ${selectedMsgs.length} messages?`
+                  : "Delete Message?"}
+              </h3>
+              <p className="text-sm opacity-60">This action cannot be undone.</p>
+            </div>
+            <div className="p-2 flex flex-col gap-1">
+              {canDeleteAllForEveryone && (
+                <button
+                  onClick={() => handleBulkDelete("everyone")}
+                  className="w-full py-3.5 px-4 text-sm font-bold text-red-500 hover:bg-red-500/10 transition-colors rounded-2xl"
+                  disabled={isDeletingMessages}
+                >
+                  Delete for everyone
+                </button>
+              )}
+              <button
+                onClick={() => handleBulkDelete("me")}
+                className="w-full py-3.5 px-4 text-sm font-bold hover:bg-white/5 transition-colors rounded-2xl"
+                disabled={isDeletingMessages}
+              >
+                Delete for me
+              </button>
+              <div className="h-[1px] bg-white/5 my-1" />
+              <button
+                onClick={() => setShowBulkDeleteModal(false)}
+                className="w-full py-3.5 px-4 text-sm font-bold opacity-50 hover:opacity-100 hover:bg-white/5 transition-all rounded-2xl"
+                disabled={isDeletingMessages}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <ConfirmationModal
         isOpen={!!activeModal}
@@ -341,9 +573,11 @@ function Chatuser() {
               ? "Delete this chat?"
               : activeModal === "removeContact"
                 ? "Remove Contact?"
-                : activeModal === "leaveGroup"
-                  ? "Leave Group?"
-                  : "Delete Group?"
+                : activeModal === "blockUser"
+                  ? "Block User?"
+                  : activeModal === "leaveGroup"
+                    ? "Leave Group?"
+                    : "Delete Group?"
         }
         message={
           activeModal === "clear"
@@ -352,9 +586,11 @@ function Chatuser() {
               ? "This chat will be deleted from your chat list."
               : activeModal === "removeContact"
                 ? "Are you sure you want to remove this contact?"
-                : activeModal === "leaveGroup"
-                  ? "Are you sure you want to leave this group? You will no longer receive messages from this group."
-                  : "Are you sure you want to PERMANENTLY delete this group? This action cannot be undone."
+                : activeModal === "blockUser"
+                  ? "Blocked users won't be able to message you or see when you're online. You can unblock them anytime in Profile settings."
+                  : activeModal === "leaveGroup"
+                    ? "Are you sure you want to leave this group? You will no longer receive messages from this group."
+                    : "Are you sure you want to PERMANENTLY delete this group? This action cannot be undone."
         }
         confirmText={
           activeModal === "clear"
@@ -363,9 +599,11 @@ function Chatuser() {
               ? "Delete chat"
               : activeModal === "removeContact"
                 ? "Remove"
-                : activeModal === "leaveGroup"
-                  ? "Leave Group"
-                  : "Delete Group"
+                : activeModal === "blockUser"
+                  ? "Block"
+                  : activeModal === "leaveGroup"
+                    ? "Leave Group"
+                    : "Delete Group"
         }
       />
 

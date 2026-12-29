@@ -10,34 +10,40 @@ import toast from "react-hot-toast";
 
 function useSendMessage() {
   const [loading, setLoading] = useState(false);
-  const { message, setMessage, selectedConversation } = useConversation();
+  const { setMessage, selectedConversation } = useConversation();
   const [authUser] = useAuth();
 
-  const sendMessages = async (newMessage, messageType = "text") => {
-    // renamed arg to avoid confusion with state 'message'
-    if (!newMessage || !selectedConversation?._id || !authUser?.user?._id) {
+  const sendMessages = async (newMessage, messageType = "text", options = {}) => {
+    const conversation = options.targetConversation || selectedConversation;
+    const replyTo = options.replyTo || null;
+    const isForwarded = Boolean(options.isForwarded);
+
+    if (!newMessage || !conversation?._id || !authUser?.user?._id) {
       console.log("Message, selected conversation, or auth user is missing");
-      return;
+      return null;
     }
+
+    const conversationId = conversation._id;
+    const conversationIdStr = conversationId.toString();
+    const isActiveConversation =
+      selectedConversation?._id?.toString() === conversationIdStr;
 
     setLoading(true);
     try {
       // Pre-validation: Ensure both users have encryption keys
       // Skip for groups because Group ID doesn't have keys (members do)
       let isValid = true;
-      if (!selectedConversation.isGroup) {
+      if (!conversation.isGroup) {
         isValid = await E2EValidator.validateBeforeSend(
           authUser.user._id,
-          selectedConversation._id,
+          conversationId,
         );
       } else {
-        // For groups, validation happens implicitly during fan-out encryption
         isValid = true;
       }
 
       if (!isValid) {
         console.error("E2E encryption validation failed");
-        // Still attempt to send, but log the warning
       }
 
       const authConfig = authUser?.token
@@ -45,35 +51,38 @@ function useSendMessage() {
         : {};
 
       const encryptedPayload = await SignalManager.encryptMessage(
-        selectedConversation?._id,
+        conversationId,
         newMessage,
         authUser?.user?._id,
         async (userId) => {
           const res = await axios.get(`/api/user/keys/fetch/${userId}`, authConfig);
           return res.data;
         },
-        selectedConversation.isGroup
-          ? selectedConversation.members.map((m) =>
+        conversation.isGroup
+          ? (conversation.members || []).map((m) =>
               typeof m === "object" ? m._id : m,
             )
           : null,
       );
 
+      const requestBody = {
+        message: encryptedPayload,
+        messageType,
+        ...(isForwarded ? { isForwarded: true } : {}),
+        ...(replyTo ? { replyTo } : {}),
+      };
+
       const res = await axios.post(
-        `/api/message/send/${selectedConversation._id}`,
-        { message: encryptedPayload, messageType },
+        `/api/message/send/${conversationId}`,
+        requestBody,
         authConfig,
       );
 
-      // We process the response to display it immediately.
-      // Since we just encrypted it, we know the plaintext is `newMessage`.
-      // But for consistency (and if server modified it?), we could decrypt?
-      // Actually, standard pattern is to append the *plaintext* version to local state for UI responsiveness,
-      // or decypt the return. Let's just use the original message for local display to avoid re-decryption overhead/issues.
-
       const decryptedResMessage = {
         ...res.data.newMessage,
-        message: newMessage, // Use original plaintext for local display
+        message: newMessage,
+        isForwarded: res.data.newMessage?.isForwarded ?? isForwarded,
+        ...(replyTo && !res.data.newMessage?.replyTo ? { replyTo } : {}),
       };
 
       // Update last message preview for the sidebar
@@ -85,24 +94,31 @@ function useSendMessage() {
       const previewText =
         messageType === "text" ? newMessage : `[${messageType}]`;
       updateLastMessage(
-        selectedConversation._id?.toString(),
+        conversationIdStr,
         previewText,
         messageTime,
         Date.now(),
       );
 
-      setMessage((prev) =>
-        (prev || []).some((m) => m._id === decryptedResMessage._id)
-          ? prev
-          : [...(prev || []), decryptedResMessage],
-      );
+      if (isActiveConversation) {
+        setMessage((prev) =>
+          (prev || []).some((m) => m._id === decryptedResMessage._id)
+            ? prev
+            : [...(prev || []), decryptedResMessage],
+        );
+      }
+
       setLoading(false);
+      return decryptedResMessage;
     } catch (error) {
       console.log("Error in send messages", error);
-      toast.error(
-        error.response?.data?.error || "Failed to send message. Please try again.",
-      );
+      if (!options.suppressErrorToast) {
+        toast.error(
+          error.response?.data?.error || "Failed to send message. Please try again.",
+        );
+      }
       setLoading(false);
+      throw error;
     }
   };
 

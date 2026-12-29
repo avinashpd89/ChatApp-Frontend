@@ -38,7 +38,7 @@ function Self() {
     };
   }, []);
 
-  const handleUpdateProfile = async (newName, file) => {
+  const handleUpdateProfile = async (newName, file, removePhoto = false) => {
     let base64Data = null;
 
     // If a new file is provided, compress it and convert to base64
@@ -67,7 +67,11 @@ function Self() {
     try {
       const payload = {};
       if (newName) payload.name = newName;
-      if (base64Data) payload.profilepic = base64Data;
+      if (removePhoto) {
+        payload.profilepic = "";
+      } else if (base64Data) {
+        payload.profilepic = base64Data;
+      }
 
       const res = await axios.put("/api/user/update", payload);
 

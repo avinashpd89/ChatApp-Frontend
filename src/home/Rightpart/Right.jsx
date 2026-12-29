@@ -4,6 +4,7 @@ import Messages from "./Messages";
 import Typesend from "./Typesend";
 import useConversation from "../../zustand/useConversation.js";
 import { useAuth } from "../../context/Authprovider.jsx";
+import ForwardModal from "../../components/ForwardModal.jsx";
 
 function Right() {
   const { selectedConversation, setSelectedConversation } = useConversation();
@@ -23,6 +24,7 @@ function Right() {
           </>
         )}
       </div>
+      <ForwardModal />
     </div>
   );
 }

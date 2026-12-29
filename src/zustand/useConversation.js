@@ -71,12 +71,56 @@ const useConversation = create(
                 const idStr = selectedConversation?._id?.toString();
                 set((state) => ({
                     selectedConversation,
+                    replyingTo: null,
+                    selectedMessageIds: [],
                     unreadCounts: idStr ? {
                         ...(state.unreadCounts || {}),
                         [idStr]: 0
                     } : (state.unreadCounts || {})
                 }));
             },
+            replyingTo: null,
+            setReplyingTo: (replyingTo) => set({ replyingTo }),
+            clearReplyingTo: () => set({ replyingTo: null }),
+            selectedMessageIds: [],
+            toggleSelectMessage: (messageId) => set((state) => {
+                const current = state.selectedMessageIds || [];
+                const next = current.includes(messageId)
+                    ? current.filter((id) => id !== messageId)
+                    : [...current, messageId];
+                return { selectedMessageIds: next };
+            }),
+            clearSelectedMessages: () => set({ selectedMessageIds: [] }),
+            forwardMessages: [],
+            setForwardMessages: (forwardMessages) => set({ forwardMessages: forwardMessages || [] }),
+            clearForwardMessages: () => set({ forwardMessages: [] }),
+            pinnedMessages: {},
+            togglePinMessage: (conversationId, msg) => set((state) => {
+                if (!conversationId || !msg?._id) return state;
+                const convKey = conversationId.toString();
+                const currentMap = state.pinnedMessages || {};
+                const existing = currentMap[convKey];
+                const isSame = existing?._id === msg._id;
+                const nextMap = { ...currentMap };
+                if (isSame) {
+                    delete nextMap[convKey];
+                } else {
+                    nextMap[convKey] = {
+                        _id: msg._id,
+                        senderId: msg.senderId,
+                        messageType: msg.messageType || 'text',
+                        message:
+                            msg.messageType === 'image'
+                                ? 'Photo'
+                                : msg.messageType === 'video'
+                                ? 'Video'
+                                : msg.messageType === 'document'
+                                ? 'Document'
+                                : (msg.message || '').slice(0, 120),
+                    };
+                }
+                return { pinnedMessages: nextMap };
+            }),
             isModalOpen: false,
             setIsModalOpen: (isOpen) => set({ isModalOpen: isOpen }),
             callHistory: [],
@@ -169,6 +213,7 @@ const useConversation = create(
                 selectedConversation: sanitizeConversation(state.selectedConversation),
                 unreadCounts: state.unreadCounts,
                 lastMessages: state.lastMessages,
+                pinnedMessages: state.pinnedMessages,
                 callHistory: (state.callHistory || [])
                     .slice(0, MAX_CALL_HISTORY)
                     .map(sanitizeCallEntry),

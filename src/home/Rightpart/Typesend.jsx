@@ -6,15 +6,22 @@ import useSendMessage from "../../context/useSendMessage.jsx";
 import EmojiPicker from "emoji-picker-react";
 
 import { HiDocumentText } from "react-icons/hi";
-import { IoClose } from "react-icons/io5";
+import { IoClose, IoImageOutline, IoVideocamOutline } from "react-icons/io5";
 import useConversation from "../../zustand/useConversation.js";
+import { useAuth } from "../../context/Authprovider.jsx";
 
 function Typesend() {
   const [message, setMessage] = useState("");
   const [showPicker, setShowPicker] = useState(false);
   const [previewFile, setPreviewFile] = useState(null); // { data, type, name }
   const { loading, sendMessages } = useSendMessage();
-  const { isModalOpen } = useConversation();
+  const {
+    isModalOpen,
+    replyingTo,
+    clearReplyingTo,
+    selectedConversation,
+  } = useConversation();
+  const [authUser] = useAuth();
   const pickerRef = useRef(null);
   const fileInputRef = useRef(null); // Ref for file input
   const [pickerWidth, setPickerWidth] = useState(350); // Default width
@@ -49,6 +56,40 @@ function Typesend() {
   //   prevLoading.current = loading;
   // }, [loading]);
 
+  useEffect(() => {
+    if (replyingTo && inputRef.current) {
+      inputRef.current.focus();
+    }
+  }, [replyingTo]);
+
+  const buildReplyPayload = () => {
+    if (!replyingTo?._id) return null;
+    const isReplyMine = replyingTo.senderId === authUser?.user?._id;
+    let senderName = isReplyMine ? "You" : selectedConversation?.name || "User";
+    if (!isReplyMine && selectedConversation?.isGroup && selectedConversation?.members) {
+      const found = selectedConversation.members.find(
+        (m) => m._id?.toString() === replyingTo.senderId?.toString(),
+      );
+      if (found?.name) senderName = found.name;
+    }
+    return {
+      messageId: replyingTo._id,
+      senderId: replyingTo.senderId,
+      senderName,
+      message:
+        replyingTo.messageType === "text"
+          ? replyingTo.message
+          : replyingTo.messageType === "image"
+          ? "Photo"
+          : replyingTo.messageType === "video"
+          ? "Video"
+          : replyingTo.messageType === "document"
+          ? "Document"
+          : replyingTo.message,
+      messageType: replyingTo.messageType || "text",
+    };
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (message.trim() === "" || loading) return;
@@ -58,8 +99,16 @@ function Typesend() {
       inputRef.current.focus();
     }
 
-    await sendMessages(message);
+    const replyPayload = buildReplyPayload();
+    const msgToSend = message;
     setMessage("");
+    clearReplyingTo();
+
+    await sendMessages(
+      msgToSend,
+      "text",
+      replyPayload ? { replyTo: replyPayload } : {},
+    );
 
     // Maintain focus after clear
     if (inputRef.current) {
@@ -142,7 +191,13 @@ function Typesend() {
       payload = `filename:${previewFile.name}|${previewFile.data}`;
     }
 
-    await sendMessages(payload, previewFile.type);
+    const replyPayload = buildReplyPayload();
+    clearReplyingTo();
+    await sendMessages(
+      payload,
+      previewFile.type,
+      replyPayload ? { replyTo: replyPayload } : {},
+    );
     setPreviewFile(null);
   };
 
@@ -264,6 +319,65 @@ function Typesend() {
       <form onSubmit={handleSubmit} className="w-full">
         <div className="w-full px-4 pb-4 md:px-6 md:pb-6 pt-2 bg-transparent transition-all duration-300">
           <div className="max-w-7xl mx-auto relative border-t border-white/5 pt-4">
+            {/* Reply Preview Bar */}
+            {replyingTo && (() => {
+              const isReplyMine = replyingTo.senderId === authUser?.user?._id;
+              let replyName = isReplyMine ? "You" : selectedConversation?.name || "Message";
+              if (!isReplyMine && selectedConversation?.isGroup && selectedConversation?.members) {
+                const found = selectedConversation.members.find(
+                  (m) => m._id?.toString() === replyingTo.senderId?.toString(),
+                );
+                if (found?.name) replyName = found.name;
+              }
+              return (
+                <div className="mb-2 flex items-center gap-3 rounded-xl bg-base-300/85 backdrop-blur border border-white/10 overflow-hidden pr-2">
+                  <div
+                    className={`w-1 self-stretch ${
+                      isReplyMine ? "bg-emerald-400" : "bg-sky-400"
+                    }`}
+                  />
+                  <div className="flex-1 min-w-0 py-2">
+                    <p
+                      className={`text-xs font-bold truncate ${
+                        isReplyMine ? "text-emerald-400" : "text-sky-400"
+                      }`}
+                    >
+                      {replyName}
+                    </p>
+                    <p className="text-xs opacity-75 flex items-center gap-1 truncate">
+                      {replyingTo.messageType === "image" && <IoImageOutline size={13} />}
+                      {replyingTo.messageType === "video" && <IoVideocamOutline size={13} />}
+                      <span className="truncate">
+                        {replyingTo.messageType === "image"
+                          ? "Photo"
+                          : replyingTo.messageType === "video"
+                          ? "Video"
+                          : replyingTo.messageType === "document"
+                          ? "Document"
+                          : replyingTo.message}
+                      </span>
+                    </p>
+                  </div>
+                  {replyingTo.messageType === "image" &&
+                    replyingTo.message?.startsWith("data:image") && (
+                      <img
+                        src={replyingTo.message}
+                        alt="reply preview"
+                        className="w-10 h-10 rounded-md object-cover shrink-0"
+                      />
+                    )}
+                  <button
+                    type="button"
+                    onClick={clearReplyingTo}
+                    className="p-1.5 rounded-full hover:bg-white/10 transition-colors shrink-0"
+                    title="Cancel reply"
+                  >
+                    <IoClose size={18} />
+                  </button>
+                </div>
+              );
+            })()}
+
             <div
               className={`
                 relative flex items-center gap-2 md:gap-4 p-2 md:p-3 rounded-2xl md:rounded-[32px] 

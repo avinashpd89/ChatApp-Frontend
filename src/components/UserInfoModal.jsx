@@ -157,6 +157,20 @@ const UserInfoModal = ({ user, onClose }) => {
     }
   };
 
+  const handleBlockUser = async () => {
+    try {
+      await axios.post("/api/user/block", { blockId: user._id });
+      setUsers((prev) =>
+        (prev || []).filter((u) => u._id?.toString() !== user._id?.toString()),
+      );
+      toast.success(`${user.name} blocked`);
+      setIsMenuOpen(false);
+      onClose();
+    } catch (err) {
+      toast.error(err.response?.data?.error || "Failed to block user");
+    }
+  };
+
   const handleShowFullProfilePic = () => {
     setViewerUrl(displayPic);
     setViewerType("image");
@@ -208,6 +222,13 @@ const UserInfoModal = ({ user, onClose }) => {
                 className="w-full text-left px-4 py-3 text-white hover:bg-[#182229] transition-colors border-t border-white/5">
                 Share Contact
               </button>
+              {!user.isGroup && (
+                <button
+                  onClick={handleBlockUser}
+                  className="w-full text-left px-4 py-3 text-red-400 hover:bg-[#182229] transition-colors border-t border-white/5">
+                  Block User
+                </button>
+              )}
             </div>
           )}
         </div>

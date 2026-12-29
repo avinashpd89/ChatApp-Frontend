@@ -5,73 +5,85 @@ import toast from "react-hot-toast";
 import { useAuth } from "./Authprovider.jsx";
 
 const useDeleteMessage = () => {
-  const [authUser] = useAuth();
   const [loading, setLoading] = useState(false);
-  const { message, setMessage, selectedConversation } = useConversation();
+  const { setMessage, selectedConversation } = useConversation();
 
-  const deleteMessage = async (messageId, type = "me") => {
+  const deleteMessages = async (messageIds, type = "me") => {
+    const ids = (Array.isArray(messageIds) ? messageIds : [messageIds]).filter(Boolean);
+    if (ids.length === 0) return;
+
+    const idSet = new Set(ids);
     setLoading(true);
     try {
-      await axios.delete(
-        `/api/message/deleteMessage/${messageId}?type=${type}`,
+      await Promise.all(
+        ids.map((messageId) =>
+          axios.delete(`/api/message/deleteMessage/${messageId}?type=${type}`),
+        ),
       );
 
       const targetId = selectedConversation?._id?.toString();
 
       if (type === "everyone") {
-        const updatedMessages = message.map((msg) =>
-          msg._id === messageId
-            ? {
-                ...msg,
-                message: "[Message deleted]",
-                isDeletedForEveryone: true,
-              }
-            : msg,
-        );
-        setMessage(updatedMessages);
+        setMessage((prev) => {
+          const list = prev || [];
+          const updatedMessages = list.map((msg) =>
+            idSet.has(msg._id)
+              ? {
+                  ...msg,
+                  message: "[Message deleted]",
+                  isDeletedForEveryone: true,
+                }
+              : msg,
+          );
 
-        // Update sidebar if this was the last message
-        if (
-          targetId &&
-          updatedMessages[updatedMessages.length - 1]?._id === messageId
-        ) {
-          const time = new Date().toLocaleTimeString([], {
-            hour: "2-digit",
-            minute: "2-digit",
-          });
-          useConversation
-            .getState()
-            .updateLastMessage(targetId, "[Message deleted]", time, Date.now());
-        }
-      } else {
-        const filteredMessages = message.filter((msg) => msg._id !== messageId);
-        setMessage(filteredMessages);
-
-        // Update sidebar if the last visible message was removed
-        if (targetId) {
-          if (filteredMessages.length === 0) {
-            useConversation.getState().clearLastMessage(targetId);
-          } else if (message[message.length - 1]?._id === messageId) {
-            const newLast = filteredMessages[filteredMessages.length - 1];
-            const time = new Date(newLast.createdAt).toLocaleTimeString([], {
+          if (
+            targetId &&
+            updatedMessages.length > 0 &&
+            idSet.has(updatedMessages[updatedMessages.length - 1]._id)
+          ) {
+            const time = new Date().toLocaleTimeString([], {
               hour: "2-digit",
               minute: "2-digit",
             });
-            const previewText =
-              newLast.messageType === "text"
-                ? newLast.message
-                : `[${newLast.messageType}]`;
             useConversation
               .getState()
-              .updateLastMessage(targetId, previewText, time, Date.now());
+              .updateLastMessage(targetId, "[Message deleted]", time, Date.now());
           }
-        }
+          return updatedMessages;
+        });
+      } else {
+        setMessage((prev) => {
+          const list = prev || [];
+          const lastBefore = list[list.length - 1];
+          const filteredMessages = list.filter((msg) => !idSet.has(msg._id));
+
+          if (targetId) {
+            if (filteredMessages.length === 0) {
+              useConversation.getState().clearLastMessage(targetId);
+            } else if (lastBefore && idSet.has(lastBefore._id)) {
+              const newLast = filteredMessages[filteredMessages.length - 1];
+              const time = new Date(newLast.createdAt).toLocaleTimeString([], {
+                hour: "2-digit",
+                minute: "2-digit",
+              });
+              const previewText =
+                newLast.messageType === "text"
+                  ? newLast.message
+                  : `[${newLast.messageType}]`;
+              useConversation
+                .getState()
+                .updateLastMessage(targetId, previewText, time, Date.now());
+            }
+          }
+          return filteredMessages;
+        });
       }
 
+      const plural = ids.length > 1 ? `${ids.length} messages` : "Message";
       toast.success(
         type === "everyone"
-          ? "Message deleted for everyone"
-          : "Message deleted",
+          ? `${plural} deleted for everyone`
+          : `${plural} deleted for you`,
       );
     } catch (error) {
       console.log("Error deleting message", error);
@@ -81,7 +93,9 @@ const useDeleteMessage = () => {
     }
   };
 
-  return { loading, deleteMessage };
+  const deleteMessage = (messageId, type = "me") => deleteMessages([messageId], type);
+
+  return { loading, deleteMessage, deleteMessages };
 };
 
 export default useDeleteMessage;
