@@ -10,6 +10,8 @@ import {
   MdMicOff,
   MdVideocam,
   MdVideocamOff,
+  MdScreenShare,
+  MdStopScreenShare,
   MdPersonAdd,
   MdClose,
   MdAdd,
@@ -31,6 +33,14 @@ const CallInterface = () => {
     toggleCamera,
     isMuted,
     isCameraOff,
+    isScreenSharing,
+    remoteScreenSharing,
+    remoteSharingUsers,
+    startScreenShare,
+    incomingVideoSwitch,
+    requestVideoSwitch,
+    acceptVideoSwitch,
+    declineVideoSwitch,
     isGroupCall,
     peers,
     inviteUserToCall,
@@ -177,13 +187,13 @@ const CallInterface = () => {
               >
                 {/* LOCAL VIDEO */}
                 <div className="relative bg-gray-900 rounded-lg overflow-hidden aspect-video">
-                  {call.callType === "video" ? (
+                  {call.callType === "video" || isScreenSharing ? (
                     <video
                       playsInline
                       muted
                       ref={myVideo}
                       autoPlay
-                      className="w-full h-full object-cover"
+                      className={`w-full h-full ${isScreenSharing ? "object-contain" : "object-cover"}`}
                     />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center bg-gray-800">
@@ -191,42 +201,46 @@ const CallInterface = () => {
                     </div>
                   )}
                   <div className="absolute bottom-2 left-2 bg-black/70 px-3 py-1 rounded-full text-sm">
-                    You {isMuted && "🔇"} {isCameraOff && "📷"}
+                    You {isScreenSharing && "🖥"} {isMuted && "🔇"} {isCameraOff && "📷"}
                   </div>
                 </div>
 
                 {/* REMOTE USERS */}
-                {peers?.map((peer) => (
-                  <div
-                    key={peer.peerId}
-                    className="relative bg-gray-900 rounded-lg overflow-hidden aspect-video"
-                  >
-                    <video
-                      playsInline
-                      autoPlay
-                      ref={(el) => {
-                        if (el && peer.stream) {
-                          el.srcObject = peer.stream;
-                        }
-                      }}
-                      className={`w-full h-full object-cover ${
-                        call.callType === "audio" ? "hidden" : ""
-                      }`}
-                    />
+                {peers?.map((peer) => {
+                  const isPeerSharing = !!remoteSharingUsers?.[peer.userId];
+                  const showPeerVideo = call.callType === "video" || isPeerSharing;
+                  return (
+                    <div
+                      key={peer.peerId}
+                      className="relative bg-gray-900 rounded-lg overflow-hidden aspect-video"
+                    >
+                      <video
+                        playsInline
+                        autoPlay
+                        ref={(el) => {
+                          if (el && peer.stream) {
+                            el.srcObject = peer.stream;
+                          }
+                        }}
+                        className={`w-full h-full ${
+                          isPeerSharing ? "object-contain" : "object-cover"
+                        } ${!showPeerVideo ? "hidden" : ""}`}
+                      />
 
-                    {call.callType === "audio" && (
-                      <div className="w-full h-full flex items-center justify-center bg-gray-800">
-                        <span className="text-4xl font-bold text-primary">
-                          {peer.name?.charAt(0) || "U"}
-                        </span>
+                      {!showPeerVideo && (
+                        <div className="w-full h-full flex items-center justify-center bg-gray-800">
+                          <span className="text-4xl font-bold text-primary">
+                            {peer.name?.charAt(0) || "U"}
+                          </span>
+                        </div>
+                      )}
+
+                      <div className="absolute bottom-2 left-2 bg-black/70 px-3 py-1 rounded-full text-sm">
+                        {peer.name} {isPeerSharing && "· Sharing"}
                       </div>
-                    )}
-
-                    <div className="absolute bottom-2 left-2 bg-black/70 px-3 py-1 rounded-full text-sm">
-                      {peer.name}
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
 
               {/* CONTROLS */}
@@ -258,6 +272,20 @@ const CallInterface = () => {
                     )}
                   </button>
                 )}
+
+                <button
+                  onClick={startScreenShare}
+                  title={isScreenSharing ? "Stop sharing screen" : "Share screen (with audio)"}
+                  className={`btn btn-circle btn-lg ${
+                    isScreenSharing ? "btn-success" : "btn-neutral"
+                  }`}
+                >
+                  {isScreenSharing ? (
+                    <MdStopScreenShare className="text-2xl" />
+                  ) : (
+                    <MdScreenShare className="text-2xl" />
+                  )}
+                </button>
 
                 <button
                   onClick={handleOpenAddUser}
@@ -286,11 +314,17 @@ const CallInterface = () => {
                   ref={userVideo}
                   autoPlay
                   className={`w-full h-full object-contain ${
-                    call.callType === "audio" ? "hidden" : ""
+                    call.callType === "audio" && !remoteScreenSharing ? "hidden" : ""
                   }`}
                 />
 
-                {call.callType === "audio" && (
+                {remoteScreenSharing && (
+                  <div className="absolute top-4 left-4 bg-green-600/90 px-3 py-1 rounded-full text-sm font-medium">
+                    {call.name} is sharing screen
+                  </div>
+                )}
+
+                {call.callType === "audio" && !remoteScreenSharing && (
                   <div className="w-full h-full flex flex-col items-center justify-center">
                     <div className="w-48 h-48 bg-gray-800 rounded-full flex items-center justify-center mb-6 overflow-hidden">
                       {call.profilepic ? (
@@ -309,14 +343,14 @@ const CallInterface = () => {
                   </div>
                 )}
 
-                {call.callType === "video" && (
+                {(call.callType === "video" || isScreenSharing) && (
                   <div className="absolute top-4 right-4 w-56 h-40 bg-gray-900 rounded-lg overflow-hidden">
                     <video
                       playsInline
                       muted
                       ref={myVideo}
                       autoPlay
-                      className="w-full h-full object-cover"
+                      className={`w-full h-full ${isScreenSharing ? "object-contain" : "object-cover"}`}
                     />
                   </div>
                 )}
@@ -337,7 +371,7 @@ const CallInterface = () => {
                   )}
                 </button>
 
-                {call.callType === "video" && (
+                {call.callType === "video" ? (
                   <button
                     onClick={toggleCamera}
                     className={`btn btn-circle btn-lg ${
@@ -350,7 +384,29 @@ const CallInterface = () => {
                       <MdVideocam className="text-2xl" />
                     )}
                   </button>
+                ) : (
+                  <button
+                    onClick={requestVideoSwitch}
+                    title="Switch to video call"
+                    className="btn btn-circle btn-lg btn-neutral"
+                  >
+                    <MdVideocam className="text-2xl" />
+                  </button>
                 )}
+
+                <button
+                  onClick={startScreenShare}
+                  title={isScreenSharing ? "Stop sharing screen" : "Share screen (with audio)"}
+                  className={`btn btn-circle btn-lg ${
+                    isScreenSharing ? "btn-success" : "btn-neutral"
+                  }`}
+                >
+                  {isScreenSharing ? (
+                    <MdStopScreenShare className="text-2xl" />
+                  ) : (
+                    <MdScreenShare className="text-2xl" />
+                  )}
+                </button>
 
                 <button
                   onClick={handleOpenAddUser}
@@ -371,6 +427,37 @@ const CallInterface = () => {
               </div>
             </>
           )}
+        </div>
+      )}
+
+      {/* ================= SWITCH TO VIDEO CALL POPUP ================= */}
+      {incomingVideoSwitch && (
+        <div className="fixed inset-0 z-[130] flex items-center justify-center bg-black/70 p-4">
+          <div className="w-full max-w-sm rounded-3xl bg-[#2d2e32] p-6 text-center shadow-2xl">
+            <div className="flex justify-center mb-3">
+              <MdVideocam className="text-4xl text-green-500" />
+            </div>
+            <h3 className="text-xl font-semibold text-white mb-2">
+              Switch to video call?
+            </h3>
+            <p className="text-sm text-gray-300 mb-6">
+              {incomingVideoSwitch.fromName || call.name || "User"} wants to switch this audio call to a video call.
+            </p>
+            <div className="flex gap-3">
+              <button
+                onClick={declineVideoSwitch}
+                className="flex-1 rounded-full border border-gray-500 py-2.5 text-sm font-semibold text-gray-200 hover:bg-white/10 transition"
+              >
+                DECLINE
+              </button>
+              <button
+                onClick={acceptVideoSwitch}
+                className="flex-1 rounded-full bg-green-500 py-2.5 text-sm font-bold text-slate-950 hover:bg-green-400 transition"
+              >
+                ACCEPT
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
