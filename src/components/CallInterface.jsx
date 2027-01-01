@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useRef, useEffect } from "react";
 import { useCall } from "../context/CallProvider";
 import { useAuth } from "../context/Authprovider";
 import useConversation from "../zustand/useConversation";
@@ -16,6 +16,28 @@ import {
   MdClose,
   MdAdd,
 } from "react-icons/md";
+
+const RemotePeerVideo = ({ stream, className }) => {
+  const videoRef = useRef(null);
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el || !stream) return;
+    if (el.srcObject !== stream) {
+      el.srcObject = stream;
+    }
+    el.play?.().catch(() => {});
+  }, [stream]);
+
+  return (
+    <video
+      ref={videoRef}
+      playsInline
+      autoPlay
+      className={className}
+    />
+  );
+};
 
 const CallInterface = () => {
   const {
@@ -50,6 +72,7 @@ const CallInterface = () => {
   const [authUser] = useAuth();
   const { users } = useConversation();
   const [showAddUserModal, setShowAddUserModal] = useState(false);
+  const [isLocalMain, setIsLocalMain] = useState(false);
 
   if (!call?.isReceivingCall && !isCalling && !callAccepted) return null;
 
@@ -57,6 +80,7 @@ const CallInterface = () => {
   const existingIds = new Set(
     [
       authUser?.user?._id,
+      call?.from,
       ...(peers || []).map((p) => p.userId),
     ].filter(Boolean)
   );
@@ -214,14 +238,8 @@ const CallInterface = () => {
                       key={peer.peerId}
                       className="relative bg-gray-900 rounded-lg overflow-hidden aspect-video"
                     >
-                      <video
-                        playsInline
-                        autoPlay
-                        ref={(el) => {
-                          if (el && peer.stream) {
-                            el.srcObject = peer.stream;
-                          }
-                        }}
+                      <RemotePeerVideo
+                        stream={peer.stream}
                         className={`w-full h-full ${
                           isPeerSharing ? "object-contain" : "object-cover"
                         } ${!showPeerVideo ? "hidden" : ""}`}
@@ -313,12 +331,17 @@ const CallInterface = () => {
                   playsInline
                   ref={userVideo}
                   autoPlay
-                  className={`w-full h-full object-contain ${
+                  onClick={() => isLocalMain && setIsLocalMain(false)}
+                  className={`${
+                    isLocalMain
+                      ? "absolute top-4 right-4 w-56 h-40 z-20 bg-gray-900 rounded-lg object-cover cursor-pointer border-2 border-green-500 shadow-lg"
+                      : "w-full h-full object-contain"
+                  } ${
                     call.callType === "audio" && !remoteScreenSharing ? "hidden" : ""
                   }`}
                 />
 
-                {remoteScreenSharing && (
+                {remoteScreenSharing && !isLocalMain && (
                   <div className="absolute top-4 left-4 bg-green-600/90 px-3 py-1 rounded-full text-sm font-medium">
                     {call.name} is sharing screen
                   </div>
@@ -344,7 +367,15 @@ const CallInterface = () => {
                 )}
 
                 {(call.callType === "video" || isScreenSharing) && (
-                  <div className="absolute top-4 right-4 w-56 h-40 bg-gray-900 rounded-lg overflow-hidden">
+                  <div
+                    onClick={() => setIsLocalMain((prev) => !prev)}
+                    title={isLocalMain ? "Show other user" : "Switch to your video"}
+                    className={
+                      isLocalMain
+                        ? "w-full h-full bg-gray-900 overflow-hidden cursor-pointer"
+                        : "absolute top-4 right-4 w-56 h-40 z-20 bg-gray-900 rounded-lg overflow-hidden cursor-pointer border-2 border-green-500 shadow-lg"
+                    }
+                  >
                     <video
                       playsInline
                       muted

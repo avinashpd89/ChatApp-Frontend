@@ -55,6 +55,7 @@ export const CallProvider = ({ children }) => {
   const targetNameRef = useRef("User");
   const timeoutHandledRef = useRef(false);
   const isGroupCallRef = useRef(false);
+  const callAcceptedRef = useRef(false);
   const peersCountRef = useRef(0);
   const callRef = useRef({});
   const screenStreamRef = useRef(null);
@@ -65,7 +66,11 @@ export const CallProvider = ({ children }) => {
 
   // Refs for checking state inside socket listeners (fixing stale closures)
   const streamRef = useRef(null);
+  const remoteStreamRef = useRef(null);
+  const authUserRef = useRef(authUser);
   const peersRef = useRef({}); // Map of socketId -> Peer Object
+  const peerUserIdsRef = useRef({}); // Map of userId -> socketId (or temp key)
+  const pendingPeerSignalsRef = useRef({}); // Map of socketId -> queued signals[]
 
   const clearRejectTimeout = () => {
     if (rejectTimeoutRef.current) {
@@ -90,6 +95,10 @@ export const CallProvider = ({ children }) => {
   }, [isGroupCall]);
 
   useEffect(() => {
+    callAcceptedRef.current = callAccepted;
+  }, [callAccepted]);
+
+  useEffect(() => {
     peersCountRef.current = peers.length;
   }, [peers.length]);
 
@@ -104,6 +113,14 @@ export const CallProvider = ({ children }) => {
   useEffect(() => {
     groupCallRoomRef.current = groupCallRoom;
   }, [groupCallRoom]);
+
+  useEffect(() => {
+    authUserRef.current = authUser;
+  }, [authUser]);
+
+  useEffect(() => {
+    remoteStreamRef.current = remoteStream;
+  }, [remoteStream]);
 
   useEffect(() => {
     if (isCalling && call?.name) {
@@ -219,6 +236,10 @@ export const CallProvider = ({ children }) => {
     };
 
     const onCallRejected = () => {
+      if (isGroupCallRef.current || callAcceptedRef.current) {
+        console.log("Ignoring callRejected during active/group call");
+        return;
+      }
       console.log("Call was rejected by receiver");
       clearCallTimeout();
       clearRejectTimeout();
@@ -228,6 +249,10 @@ export const CallProvider = ({ children }) => {
         rejectTimeoutRef.current = null;
         handleCallEnded();
       }, 1500);
+    };
+
+    const onGroupCallDeclined = ({ name: declinedName }) => {
+      toast(`${declinedName || "User"} declined the call`);
     };
 
     const onCallEndedEvent = () => {
@@ -275,7 +300,7 @@ export const CallProvider = ({ children }) => {
         direction: "incoming",
         timestamp: new Date().toISOString(),
         isGroup: true
-      });
+      }, authUserRef.current?.user?._id);
       setCall({
         isReceivingCall: true,
         isGroupCall: true,
@@ -290,10 +315,27 @@ export const CallProvider = ({ children }) => {
       setCallEnded(false);
     };
 
+    const onCallUpgradedToGroup = ({ roomId, callType, fromUserId, fromSocketId, fromName }) => {
+      if (!roomId) return;
+      console.log(`1-on-1 call upgraded to group room ${roomId} by ${fromName} (${fromUserId})`);
+      promoteOneToOneToGroup(roomId, fromUserId, fromName, fromSocketId);
+      if (callType && !callRef.current?.callType) {
+        setCall((prev) => ({ ...prev, callType }));
+      }
+      socket.emit("join-group-call", {
+        roomId,
+        userId: authUserRef.current?.user?._id,
+        name: authUserRef.current?.user?.name || "Unknown",
+      });
+    };
+
     const onExistingParticipants = ({ participants }) => {
       console.log("Received existing participants:", participants);
-      // Create peer connections to all existing participants
-      participants.forEach((participant) => {
+      // Create peer connections to all existing participants we aren't already connected to
+      (participants || []).forEach((participant) => {
+        if (registerOrRekeyPeerForUser(participant.userId, participant.socketId, participant.name)) {
+          return;
+        }
         createPeerConnection(
           participant.socketId,
           participant.userId,
@@ -305,25 +347,35 @@ export const CallProvider = ({ children }) => {
 
     const onUserJoinedCall = ({ socketId, userId, name }) => {
       console.log(`User ${name} joined the call`);
+      if (registerOrRekeyPeerForUser(userId, socketId, name)) {
+        return;
+      }
       createPeerConnection(socketId, userId, name, false);
     };
 
     const onPeerSignal = ({ signal, callerId, callerName, socketId }) => {
       // console.log(`Received signal from peer ${callerName} (${socketId})`);
       const peer = peersRef.current[socketId];
-      if (peer) {
-        peer.signal(signal);
+      if (peer && !peer.destroyed) {
+        try {
+          peer.signal(signal);
+        } catch (err) {
+          console.error(`Error applying peer signal from ${callerName}:`, err);
+        }
       } else {
-        console.log(
-          "Peer not found for signal, creating non-initiator peer",
-          socketId,
-        );
-        createPeerConnection(socketId, callerId, callerName, false);
-        // Then signal after a brief tick to ensure peer is created
-        setTimeout(() => {
-          if (peersRef.current[socketId])
-            peersRef.current[socketId].signal(signal);
-        }, 0);
+        // Buffer signal in case local stream or peer isn't ready yet
+        if (!pendingPeerSignalsRef.current[socketId]) {
+          pendingPeerSignalsRef.current[socketId] = [];
+        }
+        pendingPeerSignalsRef.current[socketId].push(signal);
+
+        if (streamRef.current) {
+          console.log(
+            "Peer not found for signal, creating non-initiator peer",
+            socketId,
+          );
+          createPeerConnection(socketId, callerId, callerName, false);
+        }
       }
     };
 
@@ -334,7 +386,11 @@ export const CallProvider = ({ children }) => {
         peersRef.current[socketId].destroy();
         delete peersRef.current[socketId];
       }
-      setPeers((prev) => prev.filter((p) => p.peerId !== socketId));
+      if (userId && peerUserIdsRef.current[userId] === socketId) {
+        delete peerUserIdsRef.current[userId];
+      }
+      delete pendingPeerSignalsRef.current[socketId];
+      setPeers((prev) => prev.filter((p) => p.peerId !== socketId && (!userId || p.userId !== userId)));
       if (userId) {
         setRemoteSharingUsers((prev) => {
           if (!prev[userId]) return prev;
@@ -416,9 +472,11 @@ export const CallProvider = ({ children }) => {
     socket.on("callUser", onCallUser);
     socket.on("callAccepted", onCallAccepted);
     socket.on("callRejected", onCallRejected);
+    socket.on("group-call-declined", onGroupCallDeclined);
     socket.on("callEnded", onCallEndedEvent);
     socket.on("callTimeout", onCallTimeout);
     socket.on("group-call-invitation", onGroupCallInvitation);
+    socket.on("call-upgraded-to-group", onCallUpgradedToGroup);
     socket.on("group-call-full", onGroupCallFull);
     socket.on("existing-participants", onExistingParticipants);
     socket.on("user-joined-call", onUserJoinedCall);
@@ -434,9 +492,11 @@ export const CallProvider = ({ children }) => {
       socket.off("callUser", onCallUser);
       socket.off("callAccepted", onCallAccepted);
       socket.off("callRejected", onCallRejected);
+      socket.off("group-call-declined", onGroupCallDeclined);
       socket.off("callEnded", onCallEndedEvent);
       socket.off("callTimeout", onCallTimeout);
       socket.off("group-call-invitation", onGroupCallInvitation);
+      socket.off("call-upgraded-to-group", onCallUpgradedToGroup);
       socket.off("group-call-full", onGroupCallFull);
       socket.off("existing-participants", onExistingParticipants);
       socket.off("user-joined-call", onUserJoinedCall);
@@ -450,6 +510,95 @@ export const CallProvider = ({ children }) => {
     };
   }, [socket]);
 
+  // Re-key an existing peer connection when a promoted 1-on-1 user joins the room with their socketId
+  const registerOrRekeyPeerForUser = (userId, newSocketId, name) => {
+    if (!userId || !newSocketId) return false;
+    const existingKey = peerUserIdsRef.current[userId];
+    if (!existingKey) return false;
+    const existingPeer = peersRef.current[existingKey];
+    if (!existingPeer || existingPeer.destroyed) {
+      delete peerUserIdsRef.current[userId];
+      delete peersRef.current[existingKey];
+      return false;
+    }
+    if (existingKey !== newSocketId) {
+      peersRef.current[newSocketId] = existingPeer;
+      delete peersRef.current[existingKey];
+      peerUserIdsRef.current[userId] = newSocketId;
+      setPeers((prev) =>
+        prev.map((p) =>
+          p.userId === userId || p.peerId === existingKey
+            ? { ...p, peerId: newSocketId, name: name || p.name }
+            : p
+        )
+      );
+    }
+    // Flush any queued signals for this socketId
+    const queued = pendingPeerSignalsRef.current[newSocketId];
+    if (queued?.length) {
+      delete pendingPeerSignalsRef.current[newSocketId];
+      queued.forEach((sig) => {
+        try {
+          existingPeer.signal(sig);
+        } catch (err) {
+          console.error("Error flushing queued peer signal:", err);
+        }
+      });
+    }
+    return true;
+  };
+
+  // Promote an active 1-on-1 PeerConnection into the group call mesh without dropping audio/video
+  const promoteOneToOneToGroup = (roomId, otherUserId, otherName, otherSocketId = null) => {
+    if (roomId) {
+      setGroupCallRoom(roomId);
+      groupCallRoomRef.current = roomId;
+    }
+    if (!isGroupCallRef.current) {
+      setIsGroupCall(true);
+      isGroupCallRef.current = true;
+    }
+    setCall((prev) => ({ ...prev, isGroupCall: true, roomId: roomId || prev.roomId }));
+
+    if (otherUserId && connectionRef.current && !connectionRef.current.destroyed) {
+      const peerKey = otherSocketId || `user-${otherUserId}`;
+      const existingConn = connectionRef.current;
+      const existingStream = remoteStreamRef.current;
+      connectionRef.current = null;
+
+      peersRef.current[peerKey] = existingConn;
+      peerUserIdsRef.current[otherUserId] = peerKey;
+
+      // Keep updating the peer's stream/error handlers if needed
+      existingConn.on("stream", (remStream) => {
+        setPeers((prev) =>
+          prev.some((p) => p.userId === otherUserId)
+            ? prev.map((p) => (p.userId === otherUserId ? { ...p, stream: remStream } : p))
+            : [...prev, { peerId: peerKey, userId: otherUserId, name: otherName || "User", stream: remStream }]
+        );
+      });
+
+      setPeers((prev) => {
+        if (prev.some((p) => p.userId === otherUserId)) {
+          return prev.map((p) =>
+            p.userId === otherUserId
+              ? { ...p, peerId: peerKey, stream: existingStream || p.stream }
+              : p
+          );
+        }
+        return [
+          ...prev,
+          {
+            peerId: peerKey,
+            userId: otherUserId,
+            name: otherName || callRef.current?.name || "User",
+            stream: existingStream || null,
+          },
+        ];
+      });
+    }
+  };
+
   // Helper to create peer connection using REF for stream
   const createPeerConnection = (socketId, userId, name, initiator) => {
     if (!streamRef.current) {
@@ -457,7 +606,11 @@ export const CallProvider = ({ children }) => {
       return;
     }
 
-    if (peersRef.current[socketId]) {
+    if (userId && registerOrRekeyPeerForUser(userId, socketId, name)) {
+      return;
+    }
+
+    if (peersRef.current[socketId] && !peersRef.current[socketId].destroyed) {
       console.log(`Peer connection to ${name} (${socketId}) already exists.`);
       return;
     }
@@ -500,17 +653,19 @@ export const CallProvider = ({ children }) => {
       socket.emit("signal-to-peer", {
         targetSocketId: socketId,
         signal,
-        callerId: authUser?.user?._id,
-        callerName: authUser?.user?.name || "Unknown",
+        callerId: authUserRef.current?.user?._id,
+        callerName: authUserRef.current?.user?.name || "Unknown",
       });
     });
 
     peer.on("stream", (remoteStream) => {
       console.log(`Received stream from ${name}`);
       setPeers((prev) => {
-        if (prev.some((p) => p.peerId === socketId)) {
+        if (prev.some((p) => p.peerId === socketId || (userId && p.userId === userId))) {
           return prev.map((p) =>
-            p.peerId === socketId ? { ...p, stream: remoteStream } : p,
+            p.peerId === socketId || (userId && p.userId === userId)
+              ? { ...p, peerId: socketId, stream: remoteStream }
+              : p,
           );
         }
         return [
@@ -529,6 +684,22 @@ export const CallProvider = ({ children }) => {
     });
 
     peersRef.current[socketId] = peer;
+    if (userId) {
+      peerUserIdsRef.current[userId] = socketId;
+    }
+
+    // Flush any signals that arrived while local stream/peer was initializing
+    const queuedSignals = pendingPeerSignalsRef.current[socketId];
+    if (queuedSignals?.length) {
+      delete pendingPeerSignalsRef.current[socketId];
+      queuedSignals.forEach((sig) => {
+        try {
+          peer.signal(sig);
+        } catch (err) {
+          console.error(`Error flushing buffered signal for ${name}:`, err);
+        }
+      });
+    }
   };
 
   const cleanupScreenShareMedia = () => {
@@ -589,6 +760,9 @@ export const CallProvider = ({ children }) => {
       if (peer) peer.destroy();
     });
     peersRef.current = {};
+    peerUserIdsRef.current = {};
+    pendingPeerSignalsRef.current = {};
+    remoteStreamRef.current = null;
 
     if (connectionRef.current) {
       connectionRef.current.destroy();
@@ -612,10 +786,12 @@ export const CallProvider = ({ children }) => {
   // Effect to safely attach local stream when video element is ready
   useEffect(() => {
     if (stream && myVideo.current) {
-      myVideo.current.srcObject = stream;
+      myVideo.current.srcObject = isScreenSharingRef.current && screenStreamRef.current
+        ? screenStreamRef.current
+        : stream;
       myVideo.current.play?.().catch((e) => console.log("Local video play:", e));
     }
-  }, [stream, callAccepted, isCalling]);
+  }, [stream, callAccepted, isCalling, isGroupCall, isScreenSharing]);
 
   const iceConfig = {
     iceServers: [
@@ -876,7 +1052,12 @@ export const CallProvider = ({ children }) => {
 
   const rejectCall = () => {
     if (call.from) {
-      socket.emit("rejectCall", { to: call.from });
+      socket.emit("rejectCall", {
+        to: call.from,
+        roomId: call.roomId,
+        isGroup: !!(call.isGroupCall || call.roomId),
+        name: authUserRef.current?.user?.name || "User",
+      });
     }
     handleCallEnded();
   };
@@ -1188,6 +1369,7 @@ export const CallProvider = ({ children }) => {
     const activeIds = new Set(peers.map((p) => p.userId).filter(Boolean));
     if (myId) activeIds.add(myId);
     if (targetUser) activeIds.add(targetUser);
+    if (call?.from) activeIds.add(call.from);
 
     if (activeIds.has(userToInvite._id)) {
       toast("User is already in this call");
@@ -1199,12 +1381,27 @@ export const CallProvider = ({ children }) => {
       return;
     }
 
-    const roomId = groupCallRoom || `call-${myId}-${Date.now()}`;
-    if (!groupCallRoom) {
-      setGroupCallRoom(roomId);
-    }
-    if (!isGroupCall) {
-      setIsGroupCall(true);
+    const roomId = groupCallRoomRef.current || groupCallRoom || `call-${myId}-${Date.now()}`;
+    const existingPeerId = !isGroupCallRef.current
+      ? targetUserRef.current || callRef.current?.from || null
+      : null;
+
+    // If upgrading from a 1-on-1 call, move the live connection into peers so video/audio stays alive
+    if (existingPeerId) {
+      promoteOneToOneToGroup(
+        roomId,
+        existingPeerId,
+        callRef.current?.name || targetNameRef.current || "User",
+      );
+    } else {
+      if (!groupCallRoomRef.current) {
+        setGroupCallRoom(roomId);
+        groupCallRoomRef.current = roomId;
+      }
+      if (!isGroupCallRef.current) {
+        setIsGroupCall(true);
+        isGroupCallRef.current = true;
+      }
     }
 
     socket.emit("invite-to-call", {
@@ -1213,6 +1410,7 @@ export const CallProvider = ({ children }) => {
       name: authUser?.user?.name || "Unknown",
       callType: call?.callType || "audio",
       inviteeId: userToInvite._id,
+      existingPeerId,
     });
 
     toast.success(`Invited ${userToInvite.name || "user"} to the call`);
